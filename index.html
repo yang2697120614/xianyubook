@@ -440,8 +440,7 @@
                 // 获取所有用户
                 await loadUsers();
                 
-                // 监听数据变化
-                setupDataListeners();
+                // 注意：LiveQuery功能已禁用，因为当前环境不支持
                 
             } catch (error) {
                 console.error('初始化数据失败:', error);
