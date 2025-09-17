@@ -373,7 +373,7 @@
     <!-- 页脚 -->
     <footer class="bg-dark text-white py-8">
         <div class="container mx-auto px-4 text-center">
-            <p>&copy; 2023 书籍管理系统 - 支持数据共享</p>
+            <p>&copy; 2023 书籍管理系统 - 基于Netlify和LeanCloud构建</p>
         </div>
     </footer>
 
@@ -395,9 +395,14 @@
         
         // 全局变量
         let currentUser = null;
-        let books = [];
+        let books = []; // 所有书籍数据
         let users = [];
         let admin = null;
+        
+        // 分页相关变量
+        let currentPage = 1;
+        let booksPerPage = 20; // 每页显示20本书
+        let totalPages = 1;
         
         // 显示通知
         function showNotification(message, isError = false) {
@@ -440,7 +445,8 @@
                 // 获取所有用户
                 await loadUsers();
                 
-                // 注意：LiveQuery功能已禁用，因为当前环境不支持
+                // 监听数据变化
+                setupDataListeners();
                 
             } catch (error) {
                 console.error('初始化数据失败:', error);
@@ -451,11 +457,40 @@
         // 加载书籍数据
         async function loadBooks() {
             try {
+                // 计算需要查询的总页数
                 const bookQuery = new AV.Query(Book);
-                bookQuery.ascending('name'); // 按书名升序排列
-                books = await bookQuery.find();
+                const totalCount = await bookQuery.count();
+                
+                // 重置全局书籍数组
+                books = [];
+                
+                // 因为LeanCloud SDK限制每次最多查询1000条记录，所以需要分批查询
+                const maxResultsPerQuery = 1000;
+                const totalQueries = Math.ceil(totalCount / maxResultsPerQuery);
+                
+                // 分批查询所有书籍
+                for (let i = 0; i < totalQueries; i++) {
+                    const query = new AV.Query(Book);
+                    query.ascending('name'); // 按书名升序排列
+                    query.limit(maxResultsPerQuery);
+                    query.skip(i * maxResultsPerQuery);
+                    
+                    const batchResults = await query.find();
+                    books = books.concat(batchResults);
+                }
+                
+                // 重新计算总页数
+                totalPages = Math.ceil(books.length / booksPerPage);
+                
+                // 确保当前页不超过总页数
+                if (currentPage > totalPages) {
+                    currentPage = totalPages || 1;
+                }
+                
+                // 渲染书籍列表
                 renderUserBooksList();
                 renderAdminBooksList(document.getElementById('adminBookSearch')?.value || '');
+                
                 return books;
             } catch (error) {
                 console.error('加载书籍失败:', error);
@@ -946,6 +981,7 @@
         // 渲染管理员书籍列表
         function renderAdminBooksList(searchTerm = '') {
             const adminBooksList = document.getElementById('adminBooksList');
+            const adminPaginationContainer = document.getElementById('adminPaginationContainer');
             
             // 过滤书籍
             let filteredBooks = books;
@@ -965,13 +1001,35 @@
                         </td>
                     </tr>
                 `;
+                
+                // 隐藏分页控件
+                if (adminPaginationContainer) {
+                    adminPaginationContainer.innerHTML = '';
+                }
+                
                 return;
             }
             
+            // 重新计算总页数（为管理员界面设置更大的每页显示数量）
+            const adminBooksPerPage = 50; // 管理员界面每页显示50本书
+            const adminTotalPages = Math.ceil(filteredBooks.length / adminBooksPerPage);
+            
+            // 确保当前页不超过总页数
+            let adminCurrentPage = window.adminCurrentPage || 1;
+            if (adminCurrentPage > adminTotalPages) {
+                adminCurrentPage = adminTotalPages || 1;
+                window.adminCurrentPage = adminCurrentPage;
+            }
+            
+            // 计算当前页显示的书籍
+            const startIndex = (adminCurrentPage - 1) * adminBooksPerPage;
+            const endIndex = Math.min(startIndex + adminBooksPerPage, filteredBooks.length);
+            const currentPageBooks = filteredBooks.slice(startIndex, endIndex);
+            
             // 生成表格内容
-            adminBooksList.innerHTML = filteredBooks.map((book, index) => `
+            adminBooksList.innerHTML = currentPageBooks.map((book, index) => `
                 <tr>
-                    <td class="px-6 py-4 whitespace-nowrap">${index + 1}</td>
+                    <td class="px-6 py-4 whitespace-nowrap">${startIndex + index + 1}</td>
                     <td class="px-6 py-4 whitespace-nowrap">${book.get('name')}</td>
                     <td class="px-6 py-4 whitespace-nowrap">
                         <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">
@@ -1004,6 +1062,96 @@
                     editBook(bookId);
                 });
             });
+            
+            // 渲染管理员界面的分页控件
+            renderAdminPagination(filteredBooks.length, adminTotalPages, adminCurrentPage);
+        }
+        
+        // 渲染管理员界面的分页控件
+        function renderAdminPagination(totalItems, totalPages, currentPage) {
+            let paginationContainer = document.getElementById('adminPaginationContainer');
+            
+            // 如果分页容器不存在，创建它
+            if (!paginationContainer) {
+                const adminBooksTable = document.getElementById('adminBooksList').closest('div');
+                paginationContainer = document.createElement('div');
+                paginationContainer.id = 'adminPaginationContainer';
+                paginationContainer.className = 'flex justify-center mt-4';
+                adminBooksTable.parentNode.insertBefore(paginationContainer, adminBooksTable.nextSibling);
+            }
+            
+            // 生成分页HTML
+            let paginationHTML = '';
+            
+            // 只在有多个页面时显示分页
+            if (totalPages > 1) {
+                // 上一页按钮
+                paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === 1 ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-100'}" onclick="changeAdminPage(${currentPage - 1})")>
+                    <i class="fa fa-chevron-left"></i>
+                </button>`;
+                
+                // 页码按钮（显示当前页附近的页码）
+                const visiblePages = 5;
+                let startPage = Math.max(1, currentPage - Math.floor(visiblePages / 2));
+                let endPage = Math.min(totalPages, startPage + visiblePages - 1);
+                
+                // 调整起始页以确保显示足够的页码
+                if (endPage - startPage + 1 < visiblePages) {
+                    startPage = Math.max(1, endPage - visiblePages + 1);
+                }
+                
+                // 第一页按钮
+                if (startPage > 1) {
+                    paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === 1 ? 'bg-primary text-white' : 'hover:bg-gray-100'}" onclick="changeAdminPage(1)")>1</button>`;
+                    if (startPage > 2) {
+                        paginationHTML += '<span class="mx-1 px-2">...</span>';
+                    }
+                }
+                
+                // 中间页码按钮
+                for (let i = startPage; i <= endPage; i++) {
+                    paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === i ? 'bg-primary text-white' : 'hover:bg-gray-100'}" onclick="changeAdminPage(${i})")>${i}</button>`;
+                }
+                
+                // 最后一页按钮
+                if (endPage < totalPages) {
+                    if (endPage < totalPages - 1) {
+                        paginationHTML += '<span class="mx-1 px-2">...</span>';
+                    }
+                    paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === totalPages ? 'bg-primary text-white' : 'hover:bg-gray-100'}" onclick="changeAdminPage(${totalPages})")>${totalPages}</button>`;
+                }
+                
+                // 下一页按钮
+                paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === totalPages ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-100'}" onclick="changeAdminPage(${currentPage + 1})")>
+                    <i class="fa fa-chevron-right"></i>
+                </button>`;
+                
+                // 显示当前页码信息
+                paginationHTML += `<div class="ml-4 px-4 py-2 text-gray-500">
+                    第 ${currentPage} 页，共 ${totalPages} 页，总计 ${totalItems} 本
+                </div>`;
+            }
+            
+            // 设置分页HTML
+            paginationContainer.innerHTML = paginationHTML;
+        }
+        
+        // 切换管理员界面的页码
+        function changeAdminPage(pageNumber) {
+            const adminBooksPerPage = 50;
+            const filteredBooks = books.filter(book => {
+                const searchTerm = document.getElementById('adminBookSearch')?.value || '';
+                if (!searchTerm) return true;
+                const term = searchTerm.toLowerCase();
+                return book.get('name').toLowerCase().includes(term) || 
+                       book.get('category').toLowerCase().includes(term);
+            });
+            const totalPages = Math.ceil(filteredBooks.length / adminBooksPerPage);
+            
+            if (pageNumber >= 1 && pageNumber <= totalPages) {
+                window.adminCurrentPage = pageNumber;
+                renderAdminBooksList(document.getElementById('adminBookSearch')?.value || '');
+            }
         }
         
         // 删除书籍
@@ -1269,6 +1417,7 @@
         // 渲染用户界面的书籍列表
         function renderUserBooksList() {
             const booksList = document.getElementById('booksList');
+            const paginationContainer = document.getElementById('paginationContainer');
             const categoryFilter = document.getElementById('categoryFilter').value;
             const searchTerm = document.getElementById('bookSearch').value.toLowerCase();
             
@@ -1294,11 +1443,30 @@
                         <p>没有找到匹配的书籍</p>
                     </div>
                 `;
+                
+                // 隐藏分页控件
+                if (paginationContainer) {
+                    paginationContainer.innerHTML = '';
+                }
+                
                 return;
             }
             
+            // 重新计算总页数
+            totalPages = Math.ceil(filteredBooks.length / booksPerPage);
+            
+            // 确保当前页不超过总页数
+            if (currentPage > totalPages) {
+                currentPage = totalPages || 1;
+            }
+            
+            // 计算当前页显示的书籍
+            const startIndex = (currentPage - 1) * booksPerPage;
+            const endIndex = Math.min(startIndex + booksPerPage, filteredBooks.length);
+            const currentPageBooks = filteredBooks.slice(startIndex, endIndex);
+            
             // 生成书籍卡片
-            booksList.innerHTML = filteredBooks.map(book => `
+            booksList.innerHTML = currentPageBooks.map(book => `
                 <div class="bg-white rounded-xl overflow-hidden card-shadow hover:shadow-lg transition-custom">
                     <div class="p-6">
                         <div class="mb-2 inline-block px-2 py-1 text-xs font-semibold rounded bg-blue-100 text-blue-800">
@@ -1308,6 +1476,86 @@
                     </div>
                 </div>
             `).join('');
+            
+            // 渲染分页控件
+            renderPagination(filteredBooks.length);
+        }
+        
+        // 渲染分页控件
+        function renderPagination(totalItems) {
+            let paginationContainer = document.getElementById('paginationContainer');
+            
+            // 如果分页容器不存在，创建它
+            if (!paginationContainer) {
+                const booksSection = document.getElementById('booksList').parentElement;
+                paginationContainer = document.createElement('div');
+                paginationContainer.id = 'paginationContainer';
+                paginationContainer.className = 'flex justify-center mt-8';
+                booksSection.appendChild(paginationContainer);
+            }
+            
+            // 生成分页HTML
+            let paginationHTML = '';
+            
+            // 只在有多个页面时显示分页
+            if (totalPages > 1) {
+                // 上一页按钮
+                paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === 1 ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-100'}" onclick="changePage(${currentPage - 1})">
+                    <i class="fa fa-chevron-left"></i>
+                </button>`;
+                
+                // 页码按钮（显示当前页附近的页码）
+                const visiblePages = 5;
+                let startPage = Math.max(1, currentPage - Math.floor(visiblePages / 2));
+                let endPage = Math.min(totalPages, startPage + visiblePages - 1);
+                
+                // 调整起始页以确保显示足够的页码
+                if (endPage - startPage + 1 < visiblePages) {
+                    startPage = Math.max(1, endPage - visiblePages + 1);
+                }
+                
+                // 第一页按钮
+                if (startPage > 1) {
+                    paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === 1 ? 'bg-primary text-white' : 'hover:bg-gray-100'}" onclick="changePage(1)">1</button>`;
+                    if (startPage > 2) {
+                        paginationHTML += '<span class="mx-1 px-2">...</span>';
+                    }
+                }
+                
+                // 中间页码按钮
+                for (let i = startPage; i <= endPage; i++) {
+                    paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === i ? 'bg-primary text-white' : 'hover:bg-gray-100'}" onclick="changePage(${i})">${i}</button>`;
+                }
+                
+                // 最后一页按钮
+                if (endPage < totalPages) {
+                    if (endPage < totalPages - 1) {
+                        paginationHTML += '<span class="mx-1 px-2">...</span>';
+                    }
+                    paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === totalPages ? 'bg-primary text-white' : 'hover:bg-gray-100'}" onclick="changePage(${totalPages})")>${totalPages}</button>`;
+                }
+                
+                // 下一页按钮
+                paginationHTML += `<button class="pagination-btn mx-1 px-4 py-2 border rounded ${currentPage === totalPages ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-100'}" onclick="changePage(${currentPage + 1})">
+                    <i class="fa fa-chevron-right"></i>
+                </button>`;
+                
+                // 显示当前页码信息
+                paginationHTML += `<div class="ml-4 px-4 py-2 text-gray-500">
+                    第 ${currentPage} 页，共 ${totalPages} 页，总计 ${totalItems} 本
+                </div>`;
+            }
+            
+            // 设置分页HTML
+            paginationContainer.innerHTML = paginationHTML;
+        }
+        
+        // 切换页码
+        function changePage(pageNumber) {
+            if (pageNumber >= 1 && pageNumber <= totalPages) {
+                currentPage = pageNumber;
+                renderUserBooksList();
+            }
         }
         
         // 设置用户界面的书籍搜索和筛选
@@ -1344,6 +1592,17 @@
         
         // 初始化应用
         async function initApp() {
+            // 处理Netlify的页面刷新问题
+            if (window.netlifyIdentity) {
+                window.netlifyIdentity.on("init", user => {
+                    if (!user) {
+                        window.netlifyIdentity.on("login", () => {
+                            document.location.href = "/admin/";
+                        });
+                    }
+                });
+            }
+            
             // 初始化数据
             await initData();
             
