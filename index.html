@@ -714,7 +714,6 @@
                     const newBook = new Book();
                     newBook.set('name', bookName);
                     newBook.set('category', bookCategory);
-                    newBook.set('createdAt', new Date().toISOString());
                     
                     // 保存到LeanCloud
                     await newBook.save();
@@ -801,8 +800,7 @@
                         // 添加书籍
                         newBooks.push({
                             name: bookName,
-                            category: bookCategory,
-                            createdAt: new Date().toISOString()
+                            category: bookCategory
                         });
                         successCount++;
                     });
@@ -814,7 +812,6 @@
                                 const book = new Book();
                                 book.set('name', bookData.name);
                                 book.set('category', bookData.category);
-                                book.set('createdAt', bookData.createdAt);
                                 return book;
                             });
                             
@@ -912,8 +909,7 @@
                             // 添加书籍
                             newBooks.push({
                                 name: bookName,
-                                category: bookCategory,
-                                createdAt: new Date().toISOString()
+                                category: bookCategory
                             });
                             successCount++;
                         });
@@ -924,7 +920,6 @@
                                 const book = new Book();
                                 book.set('name', bookData.name);
                                 book.set('category', bookData.category);
-                                book.set('createdAt', bookData.createdAt);
                                 return book;
                             });
                             
